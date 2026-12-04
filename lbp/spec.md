@@ -776,7 +776,7 @@ The Job header is a place to put settings that apply to the entire job.
 So far, this consists of:
 
 #### Job Cut Origin
-In the context of a job, absolute moves in X and Y have the option to be sent relative to a specified origin.
+In the context of a job or a framing operation, absolute moves in X and Y have the option to be sent relative to a specified origin.
 
 | Command           | Arguments (code) | Arg Size       |
 |-------------------|------------------|----------------|
@@ -787,6 +787,8 @@ This origin, represented as a single-byte argument, can be either:
 - `cut_from_user_origin`: The User Origin, specified using configuration commands (see below).
 - `cut_from_current_position`: The laser's XY position at the start of the job.
 - `cut_from_absolute`: The laser's machine-specified `(0, 0)`.
+
+`cmd_job_end` and `cmd_frame_end` signals the end of the `cmd_cut_from` context for a job or a frame respectively.
 
 #### Job Bounds
 LBP provides the following commands to inform the firmware of the boundaries of the job in absolute coordinates calculated from the previously-specified job origin.
@@ -1061,11 +1063,14 @@ A frame traced with the guide light (a galvo, or a gantry with a pointer) uses *
 and switches the guide light with `cmd_guide_light_on/off`. A gantry that frames with the laser at low power uses
 **cut** moves, with the cut speed set to the frame speed.
 
+As within jobs, `cmd_cut_from` may be included (probably just after `cmd_frame_begin`) to inform the firmware on how to interpret absolute moves.
+
 ### Example: Guide Light Frame
 Two shapes, framed with the guide light, with the guide light blanked while moving between them:
 
 ```
 cmd_frame_begin
+cmd_cut_from			   cut_from_user_origin
 cmd_travel_speed_xy        frame speed
 cmd_galvo_laser_on_delay   0 0        (galvo: all galvo delays are zeroed while framing; laser 0, 0 us)
 cmd_galvo_laser_off_delay  0 0
