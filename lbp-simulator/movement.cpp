@@ -695,6 +695,7 @@ MovementSim::State MovementSim::takeNextCommand()
 			break;
 		case lbp::cmd_frame_end:
 			m_in_frame = false;
+			m_job_origin.reset();
 			break;
 		case lbp::cmd_job_begin:
 			m_in_job = true;
