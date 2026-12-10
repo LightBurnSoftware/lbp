@@ -108,14 +108,16 @@ Our laser's x-axis position is 20 mm. The response carries the same command (`cm
 
 **Note**: Transaction IDs were introduced in `v0.9`
 
-The Transaction ID lets LightBurn match each response to the request that caused it, and lets the firmware recognize a request that LightBurn has retried.
+The Transaction ID lets LightBurn match each response to the request that caused it.
 
 ### Rules for LightBurn
 - LightBurn assigns Transaction IDs. They are opaque to the firmware: it must not interpret them beyond the rules below.
 - IDs are assigned when a request is created, incrementing by one for each new request and wrapping from `0xFFFF` back to `1`. `0` is never assigned.
-- When LightBurn **retries** a request (for example, after a timeout), it re-sends the request with the **same** Transaction ID.
+- If LightBurn sends a request again because it did not receive a reply (for example, after a timeout), it re-sends it with the **same** Transaction ID.
+- As of this version, LightBurn only re-sends requests that are safe to repeat: queries, and file chunks (`cmd_file_chunk`), which carry their offset. It never re-sends a request whose side effects may already have happened.
+- A new attempt after a `cmd_nack` is a new request, with a new Transaction ID.
 - Consecutive distinct requests therefore always have distinct Transaction IDs.
-- The first request LightBurn sends on every new connection is `cmd_handshake`. Because the handshake has no side effects, it is harmless if the firmware mistakes it for a retry of a request from a previous connection that happened to have the same ID.
+- The first request LightBurn sends on every new connection is `cmd_handshake`. Because the handshake has no side effects, it is harmless if the firmware mistakes it for a repeat of a request from a previous connection that happened to have the same ID.
 - LightBurn never sends Transaction ID `0` over a connection. Only messages inside job files carry Transaction ID `0`.
 - Messages written into job files always have Transaction ID `0`.
 
@@ -124,17 +126,15 @@ The Transaction ID lets LightBurn match each response to the request that caused
   arrives over the connection is either noise or a message from *inside* a `cmd_file_chunk` (a job file is itself a list of
   messages) that the parser found after losing sync on a corrupted message. The firmware must discard it: not execute it, not respond to it, and not NACK it.
 - **Responses:** When responding to a request, the firmware must copy the request's Transaction ID into the response unchanged.
-- **Behavior does not otherwise depend on the ID:** Whether and how the firmware responds to a command depends only on the command.
+- **Behavior does not otherwise depend on the ID:** Apart from repeated requests (below), whether and how the firmware responds to a command depends only on the command.
 - **Unsolicited messages:** Messages the firmware originates on its own, rather than in response to a request, must have Transaction ID `0`.
 - **Job files:** Transaction IDs of messages read from a job file must be ignored. Job file commands are executed, not responded to.
-- **Duplicate requests:** The firmware should use the Transaction ID **and the command code** to identify duplicate requests.
-  A request with the same Transaction ID and the same command code as the previous request is LightBurn retrying it. The firmware should:
-  - respond again, with the same command code and Transaction ID, and
-  - **not** repeat the command's side effects. A retried relative move must not move the laser a second time, and a retried file chunk must not be written twice.
-
-Queries have no side effects, so the firmware may simply answer a retried query again with current values.
-
-This applies only to requests the firmware **executed**. A request the firmware rejected with `cmd_nack` had no side effects, so a retry of it must be evaluated again from scratch. The machine's state may have changed in the meantime (for example, a full queue may have drained). Consequently, the firmware must only send `cmd_nack` for a request it did not act on at all.
+- **Repeated requests:** A request with the same Transaction ID and the same command code as the previous request is LightBurn
+  sending it again because it did not receive a reply. The firmware may answer it again without acting on it, or handle it as a
+  new request. Either is correct for the requests LightBurn repeats (see [Rules for LightBurn](#rules-for-lightburn)), with one exception:
+  firmware that appends file chunks in arrival order instead of writing them at their offset should answer a repeated `cmd_file_chunk`
+  without writing it again, or the transfer will fail its CRC check.
+- **`cmd_nack` means nothing happened:** The firmware must only send `cmd_nack` for a request it did not act on at all.
 
 **Note**
 message.h contains the helper function `responseTo(...)` to assist firmware authors in adopting this change.
@@ -214,7 +214,7 @@ When the firmware cannot carry out a request, it responds with `cmd_nack` **inst
 - The **rejected command** is the command code of the request being rejected.
 - The **error code** is one of the `err_*` values in `spec.h`.
 - The **detail** is defined per error code (see below), and is `0` if unused.
-- A `cmd_nack` means the firmware did **not** act on the request at all. See [Duplicate requests](#rules-for-the-firmware): a retry of a rejected request is evaluated again from scratch.
+- A `cmd_nack` means the firmware did **not** act on the request at all. LightBurn may send the request again later, as a new request with a new Transaction ID.
 
 For example, a `cmd_jog_to_xy` request with Transaction ID `7` that carries only 4 bytes of arguments (instead of the expected 8) is rejected with `err_invalid_length`, with the expected size as detail:
 
@@ -228,7 +228,7 @@ For example, a `cmd_jog_to_xy` request with Transaction ID `7` that carries only
 ### Messages that can't be rejected
 A `cmd_nack` can only be sent for a message that arrived intact, because it must carry that message's Transaction ID.
 A message with a bad checksum or an invalid size is **dropped silently**: its Transaction ID may be the corrupted part.
-LightBurn will time out and retry the request with the same Transaction ID.
+LightBurn will time out. It re-sends the request with the same Transaction ID only if the request is safe to repeat (see [Rules for LightBurn](#rules-for-lightburn)); otherwise it treats the timeout as a failure.
 
 Commands read from a job file are not responded to, so they cannot be rejected with `cmd_nack` either.
 
